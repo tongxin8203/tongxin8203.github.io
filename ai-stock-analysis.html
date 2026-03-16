@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI概念股每日分析 - A股智能投顾</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+            background-color: #0f172a;
+            color: #e2e8f0;
+        }
+        .glass-card {
+            background: rgba(30, 41, 59, 0.8);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(71, 85, 105, 0.4);
+            border-radius: 0.75rem;
+        }
+        .stock-row {
+            transition: background-color 0.2s;
+            cursor: pointer;
+        }
+        .stock-row:hover {
+            background-color: rgba(51, 65, 85, 0.5);
+        }
+        .price-up { color: #ef4444; }
+        .price-down { color: #22c55e; }
+        .price-flat { color: #94a3b8; }
+        .score-buy { background: linear-gradient(135deg, #059669, #10b981); }
+        .score-hold { background: linear-gradient(135deg, #d97706, #f59e0b); }
+        .score-sell { background: linear-gradient(135deg, #dc2626, #ef4444); }
+        .badge {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 9999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: white;
+        }
+        .pulse-dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+        .detail-panel {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.3s ease-out;
+        }
+        .detail-panel.open {
+            max-height: 500px;
+        }
+        .chart-container {
+            position: relative;
+            width: 100%;
+            height: 200px;
+        }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+        .shimmer {
+            background: linear-gradient(90deg, rgba(30,41,59,0) 0%, rgba(71,85,105,0.3) 50%, rgba(30,41,59,0) 100%);
+            background-size: 200% 100%;
+            animation: shimmer 1.5s infinite;
+        }
+        @keyframes shimmer {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+    </style>
+</head>
+<body class="antialiased min-h-screen">
+
+    <!-- Header -->
+    <header class="sticky top-0 z-50 glass-card border-t-0 border-x-0 rounded-none">
+        <div class="container mx-auto px-4 py-3 flex justify-between items-center">
+            <div>
+                <h1 class="text-xl font-bold text-white">AI概念股分析</h1>
+                <p class="text-xs text-slate-400">A股 · 每日智能交易建议</p>
+            </div>
+            <div class="flex items-center gap-3">
+                <div id="dataStatus" class="text-xs text-slate-400 hidden md:block">
+                    <span class="pulse-dot bg-green-500"></span>
+                    <span id="updateTime">等待数据...</span>
+                </div>
+                <button onclick="refreshData()" id="refreshBtn" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg transition-colors">
+                    刷新数据
+                </button>
+                <button onclick="toggleAutoRefresh()" id="autoRefreshBtn" class="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-300 text-sm rounded-lg transition-colors">
+                    自动刷新: 关
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-4 py-6 space-y-6">
+
+        <!-- Market Overview -->
+        <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="glass-card p-4 text-center">
+                <p class="text-xs text-slate-400 mb-1">板块平均涨幅</p>
+                <p id="avgChange" class="text-2xl font-bold price-flat">--</p>
+            </div>
+            <div class="glass-card p-4 text-center">
+                <p class="text-xs text-slate-400 mb-1">上涨 / 下跌</p>
+                <p id="upDown" class="text-2xl font-bold"><span class="price-up">--</span> / <span class="price-down">--</span></p>
+            </div>
+            <div class="glass-card p-4 text-center">
+                <p class="text-xs text-slate-400 mb-1">板块总成交额</p>
+                <p id="totalVolume" class="text-2xl font-bold text-blue-400">--</p>
+            </div>
+            <div class="glass-card p-4 text-center">
+                <p class="text-xs text-slate-400 mb-1">数据模式</p>
+                <p id="dataMode" class="text-2xl font-bold text-purple-400">--</p>
+            </div>
+        </section>
+
+        <!-- Sort Controls -->
+        <div class="flex flex-wrap gap-2 items-center">
+            <span class="text-sm text-slate-400">排序:</span>
+            <button onclick="sortBy('score')" class="sort-btn px-3 py-1 text-xs bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-full transition-colors" data-sort="score">综合评分</button>
+            <button onclick="sortBy('changePercent')" class="sort-btn px-3 py-1 text-xs bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-full transition-colors" data-sort="changePercent">涨跌幅</button>
+            <button onclick="sortBy('amount')" class="sort-btn px-3 py-1 text-xs bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-full transition-colors" data-sort="amount">成交额</button>
+            <button onclick="sortBy('name')" class="sort-btn px-3 py-1 text-xs bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-full transition-colors" data-sort="name">名称</button>
+        </div>
+
+        <!-- Stock List -->
+        <section id="stockList" class="space-y-2">
+            <div class="glass-card p-8 text-center text-slate-400">
+                <p class="text-lg mb-2">正在加载数据...</p>
+                <p class="text-sm">请点击"刷新数据"按钮获取最新行情</p>
+            </div>
+        </section>
+
+        <!-- Disclaimer -->
+        <section class="glass-card p-4 mt-8">
+            <p class="text-xs text-slate-500 text-center">
+                <strong>免责声明：</strong>本工具仅供学习参考，不构成任何投资建议。股市有风险，投资需谨慎。
+                技术分析基于当日盘口数据的量化评分模型，不能预测未来走势。请结合基本面和市场环境综合判断。
+            </p>
+        </section>
+    </main>
+
+<script>
+// ===================== 股票配置 =====================
+const STOCK_LIST = [
+    { code: 'sz002230', name: '科大讯飞', sector: 'AI语音/NLP' },
+    { code: 'sh688256', name: '寒武纪', sector: 'AI芯片' },
+    { code: 'sz002415', name: '海康威视', sector: 'AI视觉' },
+    { code: 'sh603019', name: '中科曙光', sector: 'AI算力' },
+    { code: 'sz000977', name: '浪潮信息', sector: 'AI服务器' },
+    { code: 'sh688111', name: '金山办公', sector: 'AI办公' },
+    { code: 'sz300418', name: '昆仑万维', sector: 'AI大模型' },
+    { code: 'sh601360', name: '三六零', sector: 'AI安全' },
+    { code: 'sz300520', name: '科大国创', sector: 'AI应用' },
+    { code: 'sh688787', name: '海天瑞声', sector: 'AI数据' },
+    { code: 'sz002405', name: '四维图新', sector: 'AI自动驾驶' },
+    { code: 'sh688327', name: '云从科技', sector: 'AI视觉' },
+    { code: 'sz300496', name: '中科创达', sector: 'AI操作系统' },
+    { code: 'sh688561', name: '奇安信', sector: 'AI安全' },
+    { code: 'sz002049', name: '紫光国微', sector: 'AI芯片' },
+];
+
+let stockData = [];
+let currentSort = 'score';
+let sortAsc = false;
+let autoRefreshTimer = null;
+let isUsingDemoData = false;
+
+// ===================== 数据获取 =====================
+
+// 新浪行情 JSONP
+function fetchSinaData() {
+    return new Promise((resolve, reject) => {
+        const codes = STOCK_LIST.map(s => s.code).join(',');
+        const script = document.createElement('script');
+        script.src = `https://hq.sinajs.cn/list=${codes}`;
+        script.charset = 'gb2312';
+
+        const timeout = setTimeout(() => {
+            cleanup();
+            reject(new Error('请求超时'));
+        }, 8000);
+
+        function cleanup() {
+            clearTimeout(timeout);
+            if (script.parentNode) script.parentNode.removeChild(script);
+        }
+
+        script.onload = () => {
+            cleanup();
+            try {
+                const results = [];
+                STOCK_LIST.forEach(stock => {
+                    const varName = `hq_str_${stock.code}`;
+                    const raw = window[varName];
+                    if (raw && typeof raw === 'string' && raw.length > 0) {
+                        const fields = raw.split(',');
+                        if (fields.length >= 32) {
+                            results.push({
+                                code: stock.code,
+                                name: fields[0] || stock.name,
+                                sector: stock.sector,
+                                open: parseFloat(fields[1]),
+                                prevClose: parseFloat(fields[2]),
+                                price: parseFloat(fields[3]),
+                                high: parseFloat(fields[4]),
+                                low: parseFloat(fields[5]),
+                                bid1: parseFloat(fields[6]),
+                                ask1: parseFloat(fields[7]),
+                                volume: parseInt(fields[8]),
+                                amount: parseFloat(fields[9]),
+                                // 五档买盘
+                                bid1Vol: parseInt(fields[10]),
+                                bid1Price: parseFloat(fields[11]),
+                                bid2Vol: parseInt(fields[12]),
+                                bid2Price: parseFloat(fields[13]),
+                                bid3Vol: parseInt(fields[14]),
+                                bid3Price: parseFloat(fields[15]),
+                                bid4Vol: parseInt(fields[16]),
+                                bid4Price: parseFloat(fields[17]),
+                                bid5Vol: parseInt(fields[18]),
+                                bid5Price: parseFloat(fields[19]),
+                                // 五档卖盘
+                                ask1Vol: parseInt(fields[20]),
+                                ask1Price: parseFloat(fields[21]),
+                                ask2Vol: parseInt(fields[22]),
+                                ask2Price: parseFloat(fields[23]),
+                                ask3Vol: parseInt(fields[24]),
+                                ask3Price: parseFloat(fields[25]),
+                                ask4Vol: parseInt(fields[26]),
+                                ask4Price: parseFloat(fields[27]),
+                                ask5Vol: parseInt(fields[28]),
+                                ask5Price: parseFloat(fields[29]),
+                                date: fields[30],
+                                time: fields[31],
+                            });
+                        }
+                    }
+                });
+
+                if (results.length > 0) {
+                    resolve(results);
+                } else {
+                    reject(new Error('未解析到有效数据'));
+                }
+            } catch (e) {
+                reject(e);
+            }
+        };
+
+        script.onerror = () => {
+            cleanup();
+            reject(new Error('网络请求失败'));
+        };
+
+        document.head.appendChild(script);
+    });
+}
+
+// 生成演示数据
+function generateDemoData() {
+    const baseData = [
+        { code: 'sz002230', name: '科大讯飞', sector: 'AI语音/NLP', base: 38.50 },
+        { code: 'sh688256', name: '寒武纪', sector: 'AI芯片', base: 245.00 },
+        { code: 'sz002415', name: '海康威视', sector: 'AI视觉', base: 32.80 },
+        { code: 'sh603019', name: '中科曙光', sector: 'AI算力', base: 52.30 },
+        { code: 'sz000977', name: '浪潮信息', sector: 'AI服务器', base: 28.60 },
+        { code: 'sh688111', name: '金山办公', sector: 'AI办公', base: 285.00 },
+        { code: 'sz300418', name: '昆仑万维', sector: 'AI大模型', base: 42.10 },
+        { code: 'sh601360', name: '三六零', sector: 'AI安全', base: 10.25 },
+        { code: 'sz300520', name: '科大国创', sector: 'AI应用', base: 19.80 },
+        { code: 'sh688787', name: '海天瑞声', sector: 'AI数据', base: 68.50 },
+        { code: 'sz002405', name: '四维图新', sector: 'AI自动驾驶', base: 15.30 },
+        { code: 'sh688327', name: '云从科技', sector: 'AI视觉', base: 22.40 },
+        { code: 'sz300496', name: '中科创达', sector: 'AI操作系统', base: 78.90 },
+        { code: 'sh688561', name: '奇安信', sector: 'AI安全', base: 45.60 },
+        { code: 'sz002049', name: '紫光国微', sector: 'AI芯片', base: 58.70 },
+    ];
+
+    return baseData.map(s => {
+        const changePct = (Math.random() - 0.45) * 10; // 略偏多头
+        const prevClose = s.base;
+        const price = +(prevClose * (1 + changePct / 100)).toFixed(2);
+        const high = +(price * (1 + Math.random() * 0.03)).toFixed(2);
+        const low = +(price * (1 - Math.random() * 0.03)).toFixed(2);
+        const open = +(prevClose + (Math.random() - 0.5) * prevClose * 0.02).toFixed(2);
+        const volume = Math.floor(Math.random() * 50000000) + 5000000;
+        const amount = +(volume * price * 0.01).toFixed(2);
+
+        const bidBase = price * 0.999;
+        const askBase = price * 1.001;
+
+        return {
+            code: s.code, name: s.name, sector: s.sector,
+            open, prevClose, price, high, low,
+            bid1: +bidBase.toFixed(2), ask1: +askBase.toFixed(2),
+            volume, amount,
+            bid1Vol: Math.floor(Math.random() * 5000) + 500,
+            bid1Price: +bidBase.toFixed(2),
+            bid2Vol: Math.floor(Math.random() * 4000) + 400,
+            bid2Price: +(bidBase - 0.01).toFixed(2),
+            bid3Vol: Math.floor(Math.random() * 3000) + 300,
+            bid3Price: +(bidBase - 0.02).toFixed(2),
+            bid4Vol: Math.floor(Math.random() * 2000) + 200,
+            bid4Price: +(bidBase - 0.03).toFixed(2),
+            bid5Vol: Math.floor(Math.random() * 1000) + 100,
+            bid5Price: +(bidBase - 0.04).toFixed(2),
+            ask1Vol: Math.floor(Math.random() * 5000) + 500,
+            ask1Price: +askBase.toFixed(2),
+            ask2Vol: Math.floor(Math.random() * 4000) + 400,
+            ask2Price: +(askBase + 0.01).toFixed(2),
+            ask3Vol: Math.floor(Math.random() * 3000) + 300,
+            ask3Price: +(askBase + 0.02).toFixed(2),
+            ask4Vol: Math.floor(Math.random() * 2000) + 200,
+            ask4Price: +(askBase + 0.03).toFixed(2),
+            ask5Vol: Math.floor(Math.random() * 1000) + 100,
+            ask5Price: +(askBase + 0.04).toFixed(2),
+            date: new Date().toISOString().slice(0, 10),
+            time: new Date().toTimeString().slice(0, 8),
+        };
+    });
+}
+
+// ===================== 技术分析评分 =====================
+
+function analyzeStock(s) {
+    const changePercent = s.prevClose > 0 ? ((s.price - s.prevClose) / s.prevClose * 100) : 0;
+    const amplitude = s.prevClose > 0 ? ((s.high - s.low) / s.prevClose * 100) : 0;
+    const priceRange = s.high - s.low;
+    const pricePosition = priceRange > 0 ? ((s.price - s.low) / priceRange) : 0.5;
+
+    // 1. 涨跌幅动量 (25分)
+    let momentumScore;
+    if (changePercent >= 5) momentumScore = 25;
+    else if (changePercent >= 2) momentumScore = 20;
+    else if (changePercent >= 0.5) momentumScore = 15;
+    else if (changePercent >= -0.5) momentumScore = 12;
+    else if (changePercent >= -2) momentumScore = 8;
+    else if (changePercent >= -5) momentumScore = 4;
+    else momentumScore = 0;
+
+    // 2. 量价配合 (25分)
+    // 放量上涨最佳，缩量下跌次之
+    const volumeRatio = s.amount > 0 ? 1 : 0; // 简化：有成交即有效
+    let volumePriceScore;
+    if (changePercent > 0 && s.volume > 0) {
+        volumePriceScore = Math.min(25, 15 + changePercent * 2);
+    } else if (changePercent < 0 && s.volume > 0) {
+        volumePriceScore = Math.max(0, 12 + changePercent * 2);
+    } else {
+        volumePriceScore = 12;
+    }
+
+    // 3. 振幅分析 (15分)
+    let amplitudeScore;
+    if (amplitude > 5 && changePercent > 0) amplitudeScore = 15; // 大振幅收涨
+    else if (amplitude > 3 && changePercent > 0) amplitudeScore = 12;
+    else if (amplitude < 2) amplitudeScore = 8; // 窄幅整理
+    else if (amplitude > 5 && changePercent < 0) amplitudeScore = 3; // 大振幅收跌
+    else amplitudeScore = 7;
+
+    // 4. 价格位置 (20分) - 现价在日内高低点的位置
+    const positionScore = Math.round(pricePosition * 20);
+
+    // 5. 买卖盘力量 (15分)
+    const totalBidVol = (s.bid1Vol || 0) + (s.bid2Vol || 0) + (s.bid3Vol || 0) + (s.bid4Vol || 0) + (s.bid5Vol || 0);
+    const totalAskVol = (s.ask1Vol || 0) + (s.ask2Vol || 0) + (s.ask3Vol || 0) + (s.ask4Vol || 0) + (s.ask5Vol || 0);
+    const totalOrderVol = totalBidVol + totalAskVol;
+    let orderScore;
+    if (totalOrderVol > 0) {
+        const bidRatio = totalBidVol / totalOrderVol;
+        orderScore = Math.round(bidRatio * 15);
+    } else {
+        orderScore = 7;
+    }
+
+    const totalScore = Math.round(momentumScore + volumePriceScore + amplitudeScore + positionScore + orderScore);
+
+    let recommendation, recClass;
+    if (totalScore >= 70) { recommendation = '买入'; recClass = 'score-buy'; }
+    else if (totalScore >= 40) { recommendation = '持有'; recClass = 'score-hold'; }
+    else { recommendation = '卖出'; recClass = 'score-sell'; }
+
+    return {
+        ...s,
+        changePercent: +changePercent.toFixed(2),
+        amplitude: +amplitude.toFixed(2),
+        pricePosition: +pricePosition.toFixed(2),
+        score: totalScore,
+        recommendation,
+        recClass,
+        details: {
+            momentumScore: Math.round(momentumScore),
+            volumePriceScore: Math.round(volumePriceScore),
+            amplitudeScore: Math.round(amplitudeScore),
+            positionScore,
+            orderScore,
+            totalBidVol,
+            totalAskVol,
+        }
+    };
+}
+
+// ===================== 渲染 =====================
+
+function formatAmount(amount) {
+    if (amount >= 1e8) return (amount / 1e8).toFixed(2) + '亿';
+    if (amount >= 1e4) return (amount / 1e4).toFixed(0) + '万';
+    return amount.toFixed(0);
+}
+
+function formatVolume(vol) {
+    if (vol >= 1e8) return (vol / 1e8).toFixed(2) + '亿手';
+    if (vol >= 1e4) return (vol / 1e4).toFixed(0) + '万手';
+    return vol + '手';
+}
+
+function getPriceClass(change) {
+    if (change > 0) return 'price-up';
+    if (change < 0) return 'price-down';
+    return 'price-flat';
+}
+
+function renderStockList() {
+    const container = document.getElementById('stockList');
+    if (stockData.length === 0) {
+        container.innerHTML = '<div class="glass-card p-8 text-center text-slate-400"><p>暂无数据</p></div>';
+        return;
+    }
+
+    // Sort
+    const sorted = [...stockData].sort((a, b) => {
+        let va, vb;
+        if (currentSort === 'name') {
+            return sortAsc ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
+        }
+        va = a[currentSort]; vb = b[currentSort];
+        return sortAsc ? va - vb : vb - va;
+    });
+
+    container.innerHTML = sorted.map((s, i) => `
+        <div class="glass-card overflow-hidden">
+            <div class="stock-row p-4 flex flex-wrap items-center gap-2 md:gap-4" onclick="toggleDetail('detail-${i}')">
+                <!-- 名称/代码 -->
+                <div class="w-full md:w-40">
+                    <p class="font-bold text-white">${s.name}</p>
+                    <p class="text-xs text-slate-400">${s.code.toUpperCase()} · ${s.sector}</p>
+                </div>
+                <!-- 现价 -->
+                <div class="w-20 text-right">
+                    <p class="font-mono font-bold ${getPriceClass(s.changePercent)}">${s.price.toFixed(2)}</p>
+                </div>
+                <!-- 涨跌幅 -->
+                <div class="w-20 text-right">
+                    <p class="font-mono font-bold ${getPriceClass(s.changePercent)}">
+                        ${s.changePercent > 0 ? '+' : ''}${s.changePercent.toFixed(2)}%
+                    </p>
+                </div>
+                <!-- 成交额 -->
+                <div class="hidden md:block w-24 text-right">
+                    <p class="text-sm text-slate-300">${formatAmount(s.amount)}</p>
+                    <p class="text-xs text-slate-500">成交额</p>
+                </div>
+                <!-- 振幅 -->
+                <div class="hidden md:block w-16 text-right">
+                    <p class="text-sm text-slate-300">${s.amplitude.toFixed(1)}%</p>
+                    <p class="text-xs text-slate-500">振幅</p>
+                </div>
+                <!-- 评分 -->
+                <div class="flex-1 text-right flex items-center justify-end gap-2">
+                    <div class="text-right">
+                        <p class="text-lg font-bold text-white">${s.score}</p>
+                        <p class="text-xs text-slate-500">评分</p>
+                    </div>
+                    <span class="badge ${s.recClass}">${s.recommendation}</span>
+                </div>
+            </div>
+            <!-- Detail Panel -->
+            <div id="detail-${i}" class="detail-panel">
+                <div class="px-4 pb-4 border-t border-slate-700/50">
+                    <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mt-4">
+                        <div class="text-center p-2 bg-slate-800/50 rounded">
+                            <p class="text-xs text-slate-400">动量得分</p>
+                            <p class="text-lg font-bold text-blue-400">${s.details.momentumScore}/25</p>
+                        </div>
+                        <div class="text-center p-2 bg-slate-800/50 rounded">
+                            <p class="text-xs text-slate-400">量价配合</p>
+                            <p class="text-lg font-bold text-purple-400">${s.details.volumePriceScore}/25</p>
+                        </div>
+                        <div class="text-center p-2 bg-slate-800/50 rounded">
+                            <p class="text-xs text-slate-400">振幅分析</p>
+                            <p class="text-lg font-bold text-cyan-400">${s.details.amplitudeScore}/15</p>
+                        </div>
+                        <div class="text-center p-2 bg-slate-800/50 rounded">
+                            <p class="text-xs text-slate-400">价格位置</p>
+                            <p class="text-lg font-bold text-amber-400">${s.details.positionScore}/20</p>
+                        </div>
+                        <div class="text-center p-2 bg-slate-800/50 rounded">
+                            <p class="text-xs text-slate-400">买卖盘力</p>
+                            <p class="text-lg font-bold text-emerald-400">${s.details.orderScore}/15</p>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3 text-sm">
+                        <div>
+                            <span class="text-slate-500">今开:</span>
+                            <span class="${getPriceClass(s.open - s.prevClose)}">${s.open.toFixed(2)}</span>
+                        </div>
+                        <div>
+                            <span class="text-slate-500">昨收:</span>
+                            <span class="text-slate-300">${s.prevClose.toFixed(2)}</span>
+                        </div>
+                        <div>
+                            <span class="text-slate-500">最高:</span>
+                            <span class="price-up">${s.high.toFixed(2)}</span>
+                        </div>
+                        <div>
+                            <span class="text-slate-500">最低:</span>
+                            <span class="price-down">${s.low.toFixed(2)}</span>
+                        </div>
+                    </div>
+                    <div class="mt-3 grid grid-cols-2 gap-3">
+                        <div class="p-2 bg-red-950/30 border border-red-900/30 rounded text-center">
+                            <p class="text-xs text-slate-400 mb-1">买盘总量</p>
+                            <p class="text-sm font-bold price-up">${formatVolume(s.details.totalBidVol)}</p>
+                        </div>
+                        <div class="p-2 bg-green-950/30 border border-green-900/30 rounded text-center">
+                            <p class="text-xs text-slate-400 mb-1">卖盘总量</p>
+                            <p class="text-sm font-bold price-down">${formatVolume(s.details.totalAskVol)}</p>
+                        </div>
+                    </div>
+                    <!-- Score Bar -->
+                    <div class="mt-3">
+                        <div class="flex justify-between text-xs text-slate-500 mb-1">
+                            <span>卖出 (0)</span><span>持有 (50)</span><span>买入 (100)</span>
+                        </div>
+                        <div class="w-full h-3 bg-slate-800 rounded-full overflow-hidden relative">
+                            <div class="absolute top-0 left-0 h-full rounded-full transition-all duration-500 ${s.recClass}" style="width: ${s.score}%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `).join('');
+}
+
+function updateOverview() {
+    if (stockData.length === 0) return;
+
+    const avgChange = stockData.reduce((sum, s) => sum + s.changePercent, 0) / stockData.length;
+    const upCount = stockData.filter(s => s.changePercent > 0).length;
+    const downCount = stockData.filter(s => s.changePercent < 0).length;
+    const totalAmount = stockData.reduce((sum, s) => sum + s.amount, 0);
+
+    const avgEl = document.getElementById('avgChange');
+    avgEl.textContent = (avgChange > 0 ? '+' : '') + avgChange.toFixed(2) + '%';
+    avgEl.className = 'text-2xl font-bold ' + getPriceClass(avgChange);
+
+    document.getElementById('upDown').innerHTML =
+        `<span class="price-up">${upCount}</span> / <span class="price-down">${downCount}</span>`;
+    document.getElementById('totalVolume').textContent = formatAmount(totalAmount);
+    document.getElementById('dataMode').textContent = isUsingDemoData ? '演示' : '实时';
+    document.getElementById('dataMode').className = 'text-2xl font-bold ' + (isUsingDemoData ? 'text-amber-400' : 'text-green-400');
+}
+
+function toggleDetail(id) {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('open');
+}
+
+// ===================== 排序 =====================
+
+function sortBy(field) {
+    if (currentSort === field) {
+        sortAsc = !sortAsc;
+    } else {
+        currentSort = field;
+        sortAsc = false;
+    }
+    // Update active button
+    document.querySelectorAll('.sort-btn').forEach(btn => {
+        if (btn.dataset.sort === field) {
+            btn.classList.remove('bg-slate-700');
+            btn.classList.add('bg-blue-600');
+        } else {
+            btn.classList.remove('bg-blue-600');
+            btn.classList.add('bg-slate-700');
+        }
+    });
+    renderStockList();
+}
+
+// ===================== 刷新逻辑 =====================
+
+async function refreshData() {
+    const btn = document.getElementById('refreshBtn');
+    btn.textContent = '加载中...';
+    btn.disabled = true;
+
+    try {
+        const rawData = await fetchSinaData();
+        isUsingDemoData = false;
+        stockData = rawData.map(analyzeStock);
+    } catch (e) {
+        console.warn('实时API失败，切换到演示模式:', e.message);
+        isUsingDemoData = true;
+        stockData = generateDemoData().map(analyzeStock);
+    }
+
+    renderStockList();
+    updateOverview();
+
+    const now = new Date();
+    document.getElementById('updateTime').textContent =
+        `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')} 更新`;
+    document.getElementById('dataStatus').classList.remove('hidden');
+
+    btn.textContent = '刷新数据';
+    btn.disabled = false;
+}
+
+function toggleAutoRefresh() {
+    const btn = document.getElementById('autoRefreshBtn');
+    if (autoRefreshTimer) {
+        clearInterval(autoRefreshTimer);
+        autoRefreshTimer = null;
+        btn.textContent = '自动刷新: 关';
+        btn.classList.remove('bg-green-700');
+        btn.classList.add('bg-slate-700');
+    } else {
+        autoRefreshTimer = setInterval(refreshData, 30000);
+        btn.textContent = '自动刷新: 开 (30s)';
+        btn.classList.remove('bg-slate-700');
+        btn.classList.add('bg-green-700');
+    }
+}
+
+// ===================== 初始化 =====================
+document.addEventListener('DOMContentLoaded', () => {
+    // Set default sort button active
+    document.querySelector('.sort-btn[data-sort="score"]').classList.remove('bg-slate-700');
+    document.querySelector('.sort-btn[data-sort="score"]').classList.add('bg-blue-600');
+    // Auto load data
+    refreshData();
+});
+</script>
+
+</body>
+</html>
